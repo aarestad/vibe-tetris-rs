@@ -21,6 +21,7 @@ counts, module sizes, defects or the feature backlog.
 - `cargo build` - Build the project in debug mode
 - `cargo build --release` - Build optimized release version
 - `cargo run` - Build and run the game
+- `cargo run --features gui --bin tetris-gui` - Run the game in a gpui window (Rust 1.100 or later)
 - `cargo check` - Quick compile check without building
 - `cargo clippy` - Run linter for code quality checks
 - `cargo fmt` - Format code according to Rust standards
@@ -34,6 +35,7 @@ counts, module sizes, defects or the feature backlog.
 ### Continuous Integration
 - `.github/workflows/ci.yml` runs on every push and on pull requests from forks: `cargo fmt --check`, `cargo clippy` with warnings as errors, and `cargo test` on Linux and macOS
 - The Linux test job installs `timidity` and sets `REQUIRE_EMBEDDED_THEME`, so a build that loses any music track fails
+- A macOS job runs clippy and the library tests with the `gui` feature
 
 ### Development Workflow
 - Always run `cargo check` after making changes to ensure compilation
@@ -98,6 +100,8 @@ counts, module sizes, defects or the feature backlog.
 - State management: separate game state from rendering logic
 - Screens: `Session` owns a `Screen`, and `GameState` only advances while it is `Playing`
 - Game loop: put behavior in `Session`, where tests can feed it input and time; `Game` only does I/O
+- Front ends: the gpui window reuses `Game` whole, drawing off screen into a `SharedScreen` and
+  sending crossterm key events, so screens and rules stay in one place
 - Game phases: `Phase` holds the Tetrimino in play and the Line Clear, so add new states as variants instead of flags
 
 ### Testing Strategy
@@ -129,16 +133,19 @@ tests/
 └── skilled_play.rs  # A bot plays whole Marathons through real key events
 src/
 ├── main.rs          # Entry point and application setup
+├── bin/tetris-gui.rs # The game in a gpui window; needs the `gui` feature
 ├── lib.rs           # Module declarations
 ├── audio.rs         # Audio handling
 ├── demo.rs          # Scoring demonstration: scripted scenes on the real engine
 ├── end_reward.rs    # End Rewards: which games earn a message and fireworks
-├── game.rs          # Connects a session to the real terminal and sound device
+├── game.rs          # Connects a session to the real terminal or a window, and the sound device
 ├── game_state.rs    # Phases, movement, Lock Down, Hold and T-Spin recognition
+├── gui.rs           # gpui window that paints the terminal cells and sends keys (`gui` feature)
 ├── high_scores.rs   # High Score Table per variant, saving and name entry
 ├── scoring.rs       # Score, Back-to-Back, level, Goal and Game Statistics
 ├── screen.rs        # Playing, Paused and Help screens, Help pages and the keys that switch them
 ├── session.rs       # Input and time handling for one game, with no terminal or sound
+├── shared_screen.rs # The latest off-screen frame and window size, shared with the window
 ├── sound.rs         # Sound effects as synthesized notes, rendered to samples
 ├── board.rs         # Game board and collision detection
 ├── tetrimino.rs     # Tetrimino definitions and rotations
@@ -159,6 +166,7 @@ src/
 - Input handling: Poll in main loop, don't block for extended periods
 - Frame timing: Use `Instant::now()` and `Duration` for accurate timing
 - Error handling: Terminal operations can fail, handle gracefully with `Result`
+- gpui: needs gpui_platform's `font-kit` feature, or the window shows no text and only logs why
 
 ## Configuration
 

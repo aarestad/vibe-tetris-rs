@@ -4,6 +4,7 @@ use crate::menu::{KeyCapture, MenuInput};
 use crossterm::event::{
     self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode,
 };
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,12 +77,15 @@ pub enum InputEvent {
     Released(InputAction),
 }
 
-/// Reads the terminal's key events and turns them into game, menu and text input.
+/// Reads key events, from the terminal or from a window, and turns them into game, menu and
+/// text input.
 #[derive(Default)]
 pub struct InputHandler {
     controls: Controls,
     /// True while the terminal reports Shift and Ctrl as keys of their own.
     modifier_keys: bool,
+    /// Key events sent by a window, read instead of the terminal's.
+    events: Option<Receiver<Event>>,
 }
 
 impl InputHandler {
@@ -90,6 +94,15 @@ impl InputHandler {
         Self {
             controls,
             modifier_keys: false,
+            events: None,
+        }
+    }
+
+    /// Reads the key events a window sends, in the terminal's form, instead of the terminal's.
+    pub fn from_events(controls: Controls, events: Receiver<Event>) -> Self {
+        Self {
+            events: Some(events),
+            ..Self::new(controls)
         }
     }
 
@@ -106,83 +119,54 @@ impl InputHandler {
 
     /// Returns the next game input, skipping events that map to nothing. Does not block.
     pub fn poll_input(&self) -> Option<InputEvent> {
-        while let Ok(true) = event::poll(Duration::ZERO) {
-            match event::read() {
-                Ok(Event::Key(key)) => {
-                    if let Some(input) = self.key_to_event(key) {
-                        return Some(input);
-                    }
-                }
-                Ok(_) => {}
-                Err(_) => return None,
-            }
-        }
-        None
+        self.poll_keys(|key| self.key_to_event(key))
     }
 
     /// Returns the next menu input, skipping events that map to nothing. Does not block.
     pub fn poll_menu_input(&self) -> Option<MenuInput> {
-        while let Ok(true) = event::poll(Duration::ZERO) {
-            match event::read() {
-                Ok(Event::Key(key)) => {
-                    if let Some(input) = key_to_menu_input(key) {
-                        return Some(input);
-                    }
-                }
-                Ok(_) => {}
-                Err(_) => return None,
-            }
-        }
-        None
+        self.poll_keys(key_to_menu_input)
     }
 
     /// Returns the next key pressed for the Controls page to bind, skipping keys that cannot be
     /// bound. Does not block.
     pub fn poll_key_capture(&self) -> Option<KeyCapture> {
-        while let Ok(true) = event::poll(Duration::ZERO) {
-            match event::read() {
-                Ok(Event::Key(key)) => {
-                    if let Some(capture) = key_to_capture(key) {
-                        return Some(capture);
-                    }
-                }
-                Ok(_) => {}
-                Err(_) => return None,
-            }
-        }
-        None
+        self.poll_keys(key_to_capture)
     }
 
     /// Returns the next key for typing a name, skipping events that map to nothing. Does not
     /// block.
     pub fn poll_text_input(&self) -> Option<TextInput> {
-        while let Ok(true) = event::poll(Duration::ZERO) {
-            match event::read() {
-                Ok(Event::Key(key)) => {
-                    if let Some(input) = key_to_text_input(key) {
-                        return Some(input);
-                    }
-                }
-                Ok(_) => {}
-                Err(_) => return None,
-            }
-        }
-        None
+        self.poll_keys(key_to_text_input)
     }
 
     /// Returns the next key press, skipping other events. Does not block. The result is true
     /// for Ctrl+C, which means the player wants to leave.
     pub fn poll_key_press(&self) -> Option<bool> {
-        while let Ok(true) = event::poll(Duration::ZERO) {
-            match event::read() {
-                Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => {
-                    return Some(is_ctrl_c(key));
-                }
-                Ok(_) => {}
-                Err(_) => return None,
+        self.poll_keys(|key| (key.kind == KeyEventKind::Press).then(|| is_ctrl_c(key)))
+    }
+
+    /// Returns the first waiting key event that `map` turns into something, dropping the events
+    /// before it. Does not block.
+    fn poll_keys<T>(&self, map: impl Fn(KeyEvent) -> Option<T>) -> Option<T> {
+        while let Some(event) = self.next_event() {
+            if let Event::Key(key) = event
+                && let Some(input) = map(key)
+            {
+                return Some(input);
             }
         }
         None
+    }
+
+    /// The next waiting event, or None if there is none or the terminal cannot be read.
+    fn next_event(&self) -> Option<Event> {
+        if let Some(events) = &self.events {
+            return events.try_recv().ok();
+        }
+        match event::poll(Duration::ZERO) {
+            Ok(true) => event::read().ok(),
+            _ => None,
+        }
     }
 
     fn key_to_event(&self, key: KeyEvent) -> Option<InputEvent> {
@@ -386,6 +370,48 @@ mod tests {
             kind,
             state: KeyEventState::NONE,
         }
+    }
+
+    #[test]
+    fn test_window_key_events_map_like_terminal_ones_and_skip_the_rest() {
+        let (sender, events) = std::sync::mpsc::channel();
+        let handler = InputHandler::from_events(Controls::default(), events);
+        let left = |kind| key(KeyCode::Left, KeyModifiers::NONE, kind);
+        sender.send(Event::FocusGained).unwrap();
+        sender.send(Event::Key(left(KeyEventKind::Repeat))).unwrap();
+        sender.send(Event::Key(left(KeyEventKind::Press))).unwrap();
+        sender
+            .send(Event::Key(left(KeyEventKind::Release)))
+            .unwrap();
+
+        assert_eq!(
+            handler.poll_input(),
+            Some(InputEvent::Pressed(InputAction::MoveLeft))
+        );
+        assert_eq!(
+            handler.poll_input(),
+            Some(InputEvent::Released(InputAction::MoveLeft))
+        );
+        assert_eq!(handler.poll_input(), None);
+    }
+
+    #[test]
+    fn test_window_key_events_reach_every_kind_of_input() {
+        let (sender, events) = std::sync::mpsc::channel();
+        let handler = InputHandler::from_events(Controls::default(), events);
+        let press = |code| Event::Key(key(code, KeyModifiers::NONE, KeyEventKind::Press));
+        sender.send(press(KeyCode::Enter)).unwrap();
+        sender.send(press(KeyCode::Char('a'))).unwrap();
+        sender.send(press(KeyCode::Char('x'))).unwrap();
+        sender.send(press(KeyCode::Esc)).unwrap();
+
+        assert_eq!(handler.poll_menu_input(), Some(MenuInput::Select));
+        assert_eq!(handler.poll_text_input(), Some(TextInput::Char('a')));
+        assert_eq!(handler.poll_key_press(), Some(false));
+        assert_eq!(handler.poll_key_capture(), Some(KeyCapture::Cancel));
+        // A closed window sends nothing more.
+        drop(sender);
+        assert_eq!(handler.poll_key_press(), None);
     }
 
     #[test]

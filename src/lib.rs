@@ -6,12 +6,15 @@ pub mod demo;
 pub mod end_reward;
 pub mod game;
 pub mod game_state;
+#[cfg(feature = "gui")]
+pub mod gui;
 pub mod high_scores;
 pub mod input;
 pub mod menu;
 pub mod scoring;
 pub mod screen;
 pub mod session;
+pub mod shared_screen;
 pub mod sound;
 pub mod tetrimino;
 pub mod ui;

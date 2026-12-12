@@ -46,3 +46,18 @@ jobs:
       - if: runner.os == 'Linux'
         run: echo "REQUIRE_EMBEDDED_THEME=1" >> "$GITHUB_ENV"
       - run: cargo test --locked --no-fail-fast
+
+  gui:
+    # The gpui window behind the gui feature. Checked on macOS, the one platform it has been run
+    # on.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked --features gui --all-targets -- -D warnings
+      - run: cargo test --locked --features gui --lib

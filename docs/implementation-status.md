@@ -18,21 +18,21 @@ This report describes `main` at commit `9e329a1`, which adds tests for how sound
 
 ## Current state
 
-The code is a 14,252-line, single-player Rust terminal game on `main`, built on ratatui, crossterm and rodio. The program opens on a Main Menu, and each game runs in a `Session` with no terminal or sound device, so `Game` only does I/O. Game flow runs through a `Phase` enum, pause and help share a `Screen` enum, and scoring, sound effects, high scores and End Rewards have their own modules.
+The code is a 15,126-line, single-player Rust terminal game on `main`, built on ratatui, crossterm and rodio, with an optional gpui window. The program opens on a Main Menu, and each game runs in a `Session` with no terminal or sound device, so `Game` only does I/O. Game flow runs through a `Phase` enum, pause and help share a `Screen` enum, and scoring, sound effects, high scores and End Rewards have their own modules.
 
 | Module | Lines (with tests) | Tests | Responsibility |
 | --- | --- | --- | --- |
 | `src/game_state.rs` | 2,052 | 90 | Phases, generation, gravity, Lock Down, Hold, T-Spin recognition, seedable bag, Starting Blocks, sound and visual effect events |
-| `src/ui.rs` | 2,636 | 61 | ratatui rendering: menu, Options, Controls and High Scores pages, Help pages with the bound keys, Matrix with textured locked Minos, Lock Down flash, Hard Drop trail and level-colored walls, the scoring demonstration, queues, high score field, progress bar, overlays, Game Over statistics, name entry, fireworks, too-small message |
+| `src/ui.rs` | 2,718 | 62 | ratatui rendering, to the terminal or off screen for the window: menu, Options, Controls and High Scores pages, Help pages with the bound keys, Matrix with textured locked Minos, Lock Down flash, Hard Drop trail and level-colored walls, the scoring demonstration, queues, high score field, progress bar, overlays, Game Over statistics, name entry, fireworks, too-small message |
 | `tests/end_to_end.rs` | 1,194 | 43 | Runs the real binary in a pseudo-terminal and reads its screen |
 | `src/menu.rs` | 1,266 | 41 | Main Menu choices, the Options page, the Controls page with its key capture, and the High Scores page, with no terminal |
 | `src/scoring.rs` | 660 | 28 | Score, Back-to-Back, level, Goal, the Sprint line count, Game Statistics and the scoring table for Help |
 | `src/session.rs` | 677 | 31 | Input and time handling for one game, with no terminal or sound, including the repeat guard |
-| `src/input.rs` | 816 | 26 | Play keys through the bindings, Shift and Ctrl alone, menu, key capture and name entry keys, key press and release events, Auto-Repeat, and guessing system key repeat |
+| `src/input.rs` | 842 | 28 | Key events from the terminal or a window, play keys through the bindings, Shift and Ctrl alone, menu, key capture and name entry keys, key press and release events, Auto-Repeat, and guessing system key repeat |
 | `src/high_scores.rs` | 516 | 13 | High Score Table per variant, ranking, saving and loading, name entry |
 | `src/board.rs` | 494 | 38 | Matrix and Buffer Zone storage, collision, Line Clear |
 | `src/tetrimino.rs` | 365 | 11 | Facings, Tetrimino shapes, generation position, Super Rotation tables |
-| `src/game.rs` | 444 | 0 | Connects the menu and each game to the real terminal and sound device, reports Shift and Ctrl during play and while the Controls page waits for a key, runs the scoring demonstration, sets the volumes, and saves options, controls and high scores |
+| `src/game.rs` | 503 | 0 | Connects the menu and each game to the real terminal or a window, and the sound device, reports Shift and Ctrl during play and while the Controls page waits for a key, runs the scoring demonstration, sets the volumes, and saves options, controls and high scores |
 | `tests/skilled_play.rs` | 266 | 4 | A bot plays seeded Marathons, Sprints and Ultras through real key events |
 | `src/config.rs` | 416 | 13 | JSON config with defaults, validation and saving, including the game mode, Starting Blocks, volumes and controls |
 | `src/controls.rs` | 485 | 10 | Key bindings for each play action, key names for the config file, their checks, and adding, moving and removing keys |
@@ -43,12 +43,15 @@ The code is a 14,252-line, single-player Rust terminal game on `main`, built on 
 | `src/demo.rs` | 522 | 6 | The scoring demonstration: 13 scripted scenes on the real engine, one per point-scoring action |
 | `src/end_reward.rs` | 95 | 2 | Which games earn an End Reward, its message and how many fireworks |
 | `src/screen.rs` | 143 | 7 | Playing, Paused and Help screens, the Help pages and the keys that switch them |
+| `src/gui.rs` | 732 | 9 | With the `gui` feature: a gpui window that paints the off-screen terminal cells, filling block and shade characters and drawing box lines, and sends its keys as crossterm events |
+| `src/shared_screen.rs` | 120 | 3 | The latest off-screen frame, the window's size in cells, and whether the game has ended |
+| `src/bin/tetris-gui.rs` | 49 | 0 | With the `gui` feature: runs the game on its own thread and the window on the main thread |
 | `build.rs` | 215 | 0 | Writes the Minuet and Ode to Joy as MIDI from note lists, and converts them and the Korobeiniki MIDI to WAV with `timidity` |
 
-- **Tests:** `cargo test` passes all 452 tests: 404 in the library, 43 end-to-end, 1 random play and 4 skilled play. The end-to-end tests take about 8 seconds, run only on Unix, and always turn sound off. They cover 98.84% of lines; see Test coverage below.
+- **Tests:** `cargo test` passes all 458 tests: 410 in the library, 43 end-to-end, 1 random play and 4 skilled play. The `gui` feature adds 9 library tests, for key, color and row conversion, block filling and box lines. The end-to-end tests take about 8 seconds, run only on Unix, and always turn sound off. They cover 98.84% of lines; see Test coverage below.
 - **Lint:** `cargo fmt --check` and `cargo clippy --all-targets` are both clean, with 0 warnings.
-- **CI:** `.github/workflows/ci.yml` runs on every push and on pull requests from forks. It checks formatting and clippy on Linux, with warnings as errors, and runs all tests on Linux and macOS. The Linux test job also requires the music to be embedded. Its latest run, for `9e329a1`, passed lint and all 452 tests on both.
-- **Dependencies:** `rand` is on stable `0.10.3`. `portable-pty` and `vt100` are for tests only, so the shipped game gains nothing from them.
+- **CI:** `.github/workflows/ci.yml` runs on every push and on pull requests from forks. It checks formatting and clippy on Linux, with warnings as errors, and runs all tests on Linux and macOS. The Linux test job also requires the music to be embedded, and a macOS job runs clippy and the library tests with the `gui` feature. Its latest run, for `9e329a1`, passed lint and all 452 tests on both.
+- **Dependencies:** `rand` is on stable `0.10.3`. `gpui` and `gpui_platform` 0.3.0 are optional, for the `gui` feature only. They need Rust 1.100 or later, and `gpui_platform` uses `font-kit`, without which no text is drawn, and `runtime_shaders`, so building needs no Metal toolchain. `portable-pty` and `vt100` are for tests only, so the shipped game gains nothing from them.
 - **Docs:** the README covers the menu, its three modes, the Options page, the Game Over statistics, the High Score Table, End Rewards and Help, running, controls and configuration, including the sound and mode settings, and `AGENTS.md` matches the code.
 
 ## Guideline compliance
@@ -175,5 +178,7 @@ The structural cleanups from the earlier review are done: `Phase`, `Screen`, `Se
 ## Features to implement
 
 The engine rules and scoring are done, and so are sound effects, Sprint, Ultra, the Options page, the High Score Table, game statistics, End Rewards, Help, Starting Blocks, the music and effects volumes, the Lock Down flash, the Hard Drop trail, the wall highlights, Shift and Ctrl, key remapping in the config file and on the Controls page, the repeat guard for basic terminals, the scoring demonstration, and the extra music tracks. Nothing is left to implement. You decided to keep the combo bonus out, since the 2009 scoring table has none, and not to add multiplayer, so the game stays single player.
+
+A gpui window is in, behind the `gui` feature. It reuses the whole terminal game and paints its cells, so it looks like a terminal but always has key releases and Shift and Ctrl alone. It has been run on macOS only. Fonts draw block and shade characters shorter than a row, so the window fills those cells with the text color mixed over the background instead, and Minos, the Ghost Piece and trails meet between rows; locked Minos are a flat shade there rather than textured. In terminals, solid blocks have a background in their own color and locked Minos one in a darker shade behind their texture. The window also draws the box lines of the walls and panels as rectangles on device pixels, so vertical lines are unbroken. A native gpui UI, with drawn Minos and effects, would replace `ui.rs` screen by screen and is not started.
 
 I left out the legal screen, logo rules and naming rules in sections 2.1, 2.2 and 12, because they are licensing requirements rather than gameplay.

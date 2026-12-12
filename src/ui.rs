@@ -9,12 +9,13 @@ use crate::input::InputAction;
 use crate::menu::{ControlItem, ControlsMessage, Menu, MenuItem, MenuPage, OptionItem};
 use crate::scoring::{SPRINT_LINES, Statistics, scoring_table};
 use crate::screen::{HelpPage, Screen};
+use crate::shared_screen::SharedScreen;
 use crate::tetrimino::{Tetrimino, TetriminoType};
 use crate::visual_effects::Highlight;
 use anyhow::Result;
 use ratatui::{
     Frame, Terminal,
-    backend::CrosstermBackend,
+    backend::{CrosstermBackend, TestBackend},
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
@@ -104,14 +105,55 @@ pub struct GameOverView<'a> {
 }
 
 pub struct Renderer {
-    terminal: Terminal<CrosstermBackend<Stdout>>,
+    output: Output,
+}
+
+/// Where frames go.
+enum Output {
+    Terminal(Terminal<CrosstermBackend<Stdout>>),
+    /// Cells drawn off screen for a window to paint, at the size the window asks for.
+    Offscreen {
+        terminal: Terminal<TestBackend>,
+        screen: SharedScreen,
+    },
 }
 
 impl Renderer {
+    /// Draws to the real terminal.
     pub fn new() -> Result<Self> {
         let backend = CrosstermBackend::new(std::io::stdout());
         let terminal = Terminal::new(backend)?;
-        Ok(Self { terminal })
+        Ok(Self {
+            output: Output::Terminal(terminal),
+        })
+    }
+
+    /// Draws each frame into `screen` instead of the terminal, for a window to paint.
+    pub fn offscreen(screen: SharedScreen) -> Result<Self> {
+        let (width, height) = screen.size();
+        let terminal = Terminal::new(TestBackend::new(width, height))?;
+        Ok(Self {
+            output: Output::Offscreen { terminal, screen },
+        })
+    }
+
+    fn draw(&mut self, render: impl FnOnce(&mut Frame)) -> Result<()> {
+        match &mut self.output {
+            Output::Terminal(terminal) => {
+                terminal.draw(render)?;
+            }
+            Output::Offscreen { terminal, screen } => {
+                // A resized window takes effect on the next frame, as a resized terminal does.
+                let (width, height) = screen.size();
+                let area = terminal.backend().buffer().area;
+                if (area.width, area.height) != (width, height) {
+                    terminal.backend_mut().resize(width, height);
+                }
+                let frame = terminal.draw(render)?;
+                screen.publish(frame.buffer);
+            }
+        }
+        Ok(())
     }
 
     /// Draws the given screen. Called every frame, so a resize on any screen is handled.
@@ -122,9 +164,7 @@ impl Renderer {
         screen: Screen,
         best: Option<&HighScore>,
     ) -> Result<()> {
-        self.terminal
-            .draw(|f| Self::draw_screen(f, state, screen, best))?;
-        Ok(())
+        self.draw(|f| Self::draw_screen(f, state, screen, best))
     }
 
     fn draw_screen(f: &mut Frame, state: &GameState, screen: Screen, best: Option<&HighScore>) {
@@ -140,8 +180,7 @@ impl Renderer {
 
     /// Draws the Main Menu or one of its pages.
     pub fn render_menu(&mut self, menu: &Menu, scores: &HighScores) -> Result<()> {
-        self.terminal.draw(|f| Self::draw_menu(f, menu, scores))?;
-        Ok(())
+        self.draw(|f| Self::draw_menu(f, menu, scores))
     }
 
     fn draw_menu(f: &mut Frame, menu: &Menu, scores: &HighScores) {
@@ -677,7 +716,13 @@ impl Renderer {
             3 => Color::Yellow,
             _ => Color::Magenta,
         };
-        Style::default().fg(color).add_modifier(Modifier::BOLD)
+        Self::solid(color).add_modifier(Modifier::BOLD)
+    }
+
+    /// A full block whose background matches it, so it fills its whole cell. The block glyph
+    /// alone is shorter than the row in most fonts, which leaves a thin gap between rows.
+    fn solid(color: Color) -> Style {
+        Style::default().fg(color).bg(color)
     }
 
     fn draw_board(f: &mut Frame, area: Rect, state: &GameState, hide_play: bool) {
@@ -761,24 +806,22 @@ impl Renderer {
             Cell::Ghost(kind) => {
                 Span::styled("░░", Style::default().fg(Self::get_piece_color(kind)))
             }
-            Cell::InPlay(kind) => {
-                Span::styled("██", Style::default().fg(Self::get_piece_color(kind)))
-            }
+            Cell::InPlay(kind) => Span::styled("██", Self::solid(Self::get_piece_color(kind))),
             Cell::Locked(_) if effects.is_some_and(|effects| effects.is_flashing(xi, y)) => {
                 Span::styled("██", Self::lock_flash_style())
             }
             Cell::Locked(kind) => Span::styled(
                 LOCKED_MINO,
-                Style::default().fg(Self::get_piece_color(kind)),
+                Style::default()
+                    .fg(Self::get_piece_color(kind))
+                    .bg(Self::locked_background(kind)),
             ),
         }
     }
 
     /// A Tetrimino that just Locked Down flashes white (Guideline 13.1.3).
     fn lock_flash_style() -> Style {
-        Style::default()
-            .fg(Color::White)
-            .add_modifier(Modifier::BOLD)
+        Self::solid(Color::White).add_modifier(Modifier::BOLD)
     }
 
     /// A Hard Drop trail is a faint shadow in the Tetrimino's color (Guideline 13.1.2).
@@ -840,6 +883,20 @@ impl Renderer {
         }
     }
 
+    /// A darker shade of the Tetrimino's color, behind the texture of a locked Mino. It fills
+    /// the cell, so locked Minos meet between rows, while the texture still shows.
+    fn locked_background(kind: TetriminoType) -> Color {
+        match kind {
+            TetriminoType::I => Color::Rgb(8, 84, 102),
+            TetriminoType::O => Color::Rgb(114, 114, 8),
+            TetriminoType::T => Color::Rgb(94, 31, 94),
+            TetriminoType::S => Color::Rgb(6, 94, 60),
+            TetriminoType::Z => Color::Rgb(102, 24, 24),
+            TetriminoType::J => Color::Rgb(18, 57, 100),
+            TetriminoType::L => Color::Rgb(128, 70, 0),
+        }
+    }
+
     fn draw_next_pieces(f: &mut Frame, area: Rect, state: &GameState, hide_play: bool) {
         let mut lines = vec![Self::label("NEXT")];
 
@@ -868,7 +925,7 @@ impl Renderer {
         let blocks = Tetrimino::new(kind).get_blocks();
         let min_x = blocks.iter().map(|(x, _)| *x).min().unwrap_or(0);
         let min_y = blocks.iter().map(|(_, y)| *y).min().unwrap_or(0);
-        let style = Style::default().fg(Self::get_piece_color(kind));
+        let style = Self::solid(Self::get_piece_color(kind));
 
         (0..2)
             .map(|row| {
@@ -989,8 +1046,7 @@ impl Renderer {
     }
 
     pub fn render_demo(&mut self, demo: &Demo) -> Result<()> {
-        self.terminal.draw(|f| Self::draw_demo(f, demo))?;
-        Ok(())
+        self.draw(|f| Self::draw_demo(f, demo))
     }
 
     /// The scoring demonstration: the Matrix where the scene plays, and beside it the
@@ -1089,9 +1145,7 @@ impl Renderer {
     /// Draws the Game Over screen, with its statistics, any End Reward and, for a result that
     /// made the High Score Table, the name entry.
     pub fn render_game_over(&mut self, state: &GameState, view: GameOverView) -> Result<()> {
-        self.terminal
-            .draw(|f| Self::draw_game_over_screen(f, state, view))?;
-        Ok(())
+        self.draw(|f| Self::draw_game_over_screen(f, state, view))
     }
 
     fn draw_game_over_screen(f: &mut Frame, state: &GameState, view: GameOverView) {
@@ -1339,6 +1393,22 @@ mod tests {
         terminal.backend().buffer().clone()
     }
 
+    #[test]
+    fn test_offscreen_frames_reach_the_shared_screen_at_the_size_it_asks_for() {
+        let screen = SharedScreen::new();
+        let mut renderer = Renderer::offscreen(screen.clone()).unwrap();
+        let menu = Menu::new(&GameConfig::default());
+        let scores = HighScores::default();
+        renderer.render_menu(&menu, &scores).unwrap();
+        assert_eq!(screen.frames(), 1);
+
+        screen.set_size(50, 25);
+        renderer.render_menu(&menu, &scores).unwrap();
+        assert_eq!(screen.frames(), 2);
+        let expected = draw(50, 25, |f| Renderer::draw_menu(f, &menu, &scores));
+        assert_eq!(screen.with_frame(Clone::clone), expected);
+    }
+
     fn draw_state(state: &GameState) -> Buffer {
         draw(WIDTH, HEIGHT, |f| {
             Renderer::draw_game(f, state, false, None)
@@ -1416,11 +1486,19 @@ mod tests {
         });
         let buffer = draw_state(&state);
         assert_eq!(count(&buffer, "█"), 8);
+        // A solid block's background matches it, so no gap shows between rows.
+        let solid = styles_of(&buffer, "█");
+        assert!(
+            solid
+                .iter()
+                .all(|style| style.bg.is_some() && style.bg == style.fg)
+        );
         assert_eq!(count(&buffer, "▓"), 2);
         assert!(
             styles_of(&buffer, "▓")
                 .iter()
-                .all(|style| style.fg == Some(Color::Red))
+                .all(|style| style.fg == Some(Color::Red)
+                    && style.bg == Some(Renderer::locked_background(TetriminoType::Z)))
         );
     }
 
@@ -1439,7 +1517,11 @@ mod tests {
         // The O's four Minos flash, and its two columns trail 10 rows each.
         let flash = styles_of(&buffer, "█");
         assert_eq!(flash.len(), 8);
-        assert!(flash.iter().all(|style| style.fg == Some(Color::White)));
+        assert!(
+            flash
+                .iter()
+                .all(|style| style.fg == Some(Color::White) && style.bg == style.fg)
+        );
         let trail = styles_of(&buffer, "░");
         assert_eq!(trail.len(), 2 * 10 * 2);
         assert!(trail.iter().all(|style| {

@@ -7,6 +7,11 @@ Vibe-coded Tetris CLI implementation. Caveat lector!
 Background music is converted at build time and needs `timidity`; without it, the game builds
 with no music.
 
+To play in a window instead, run `cargo run --features gui --bin tetris-gui`. It shows the same
+screens, drawn in a monospace font with gpui, and it always reports key releases and Shift and Ctrl
+alone, so Auto-Repeat and every play key work. It needs Rust 1.100 or later and has only been
+tried on macOS. Cmd+Q or closing the window quits.
+
 The game opens on the Main Menu, where you can start a game, choose the mode, starting level, goal
 system and rows of Starting Blocks, change options, see the high scores, read the controls, watch
 the Scoring Demo or quit.

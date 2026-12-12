@@ -7,11 +7,14 @@ use crate::high_scores::{HighScore, HighScores, NameEntry, NameEntryResult, Text
 use crate::input::InputHandler;
 use crate::menu::{Menu, MenuInput, MenuResult, OptionItem};
 use crate::session::{MusicChange, Session};
+use crate::shared_screen::SharedScreen;
 use crate::sound::SoundEffect;
 use crate::ui::{GameOverView, Renderer};
 use anyhow::Result;
 use crossterm::{
-    event::{KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags},
+    event::{
+        Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    },
     execute,
     terminal::{
         EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -20,6 +23,7 @@ use crossterm::{
 };
 use std::io::{Write, stdout};
 use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 /// About 60 frames per second.
@@ -27,8 +31,9 @@ const FRAME_DURATION: Duration = Duration::from_millis(16);
 /// Keys pressed this soon after Game Over do not dismiss the screen.
 const GAME_OVER_KEY_GUARD: Duration = Duration::from_millis(500);
 
-/// Connects the menu and each game's `Session` to the real terminal and sound device. All game
-/// behavior is in those types, so this only moves input, time and drawing between them.
+/// Connects the menu and each game's `Session` to the real terminal, or to a window, and the
+/// sound device. All game behavior is in those types, so this only moves input, time and drawing
+/// between them.
 pub struct Game {
     /// The settings from the config file, with the Options page's changes applied.
     config: GameConfig,
@@ -44,16 +49,56 @@ pub struct Game {
     /// The song the last game played, which Random Play does not repeat.
     last_song: Option<MusicTrack>,
     warnings: Vec<String>,
+    /// True when a window paints the frames and sends the keys, so the terminal is left alone.
+    windowed: bool,
 }
 
 impl Game {
+    /// A game in the terminal.
     pub fn new(
         config: GameConfig,
         config_path: PathBuf,
         scores: HighScores,
         scores_path: PathBuf,
     ) -> Result<Self> {
+        let input = InputHandler::new(config.controls.clone());
         let renderer = Renderer::new()?;
+        Ok(Self::with_io(
+            config,
+            config_path,
+            scores,
+            scores_path,
+            renderer,
+            input,
+        ))
+    }
+
+    /// A game drawn into `screen` for a window to paint, reading the key events the window
+    /// sends. A window always reports key releases and Shift and Ctrl alone.
+    pub fn in_window(
+        config: GameConfig,
+        config_path: PathBuf,
+        scores: HighScores,
+        scores_path: PathBuf,
+        screen: SharedScreen,
+        events: Receiver<Event>,
+    ) -> Result<Self> {
+        let input = InputHandler::from_events(config.controls.clone(), events);
+        let renderer = Renderer::offscreen(screen)?;
+        Ok(Self {
+            windowed: true,
+            ..Self::with_io(config, config_path, scores, scores_path, renderer, input)
+        })
+    }
+
+    fn with_io(
+        config: GameConfig,
+        config_path: PathBuf,
+        scores: HighScores,
+        scores_path: PathBuf,
+        renderer: Renderer,
+        input: InputHandler,
+    ) -> Self {
         let mut audio = if config.enable_sound {
             AudioPlayer::new()
         } else {
@@ -61,9 +106,9 @@ impl Game {
         };
         audio.set_effects_volume(config.sound_effects_gain());
 
-        Ok(Self {
+        Self {
             menu: Menu::new(&config),
-            input: InputHandler::new(config.controls.clone()),
+            input,
             config,
             config_path,
             scores,
@@ -72,15 +117,23 @@ impl Game {
             audio,
             last_song: None,
             warnings: Vec::new(),
-        })
+            windowed: false,
+        }
     }
 
     /// Runs the Main Menu and the games started from it until the player exits.
     pub fn run(&mut self) -> Result<()> {
-        let terminal_guard = TerminalGuard::new()?;
+        let terminal_guard = if self.windowed {
+            None
+        } else {
+            Some(TerminalGuard::new()?)
+        };
+        let keyboard_enhanced = terminal_guard
+            .as_ref()
+            .is_none_or(|guard| guard.keyboard_enhanced);
 
-        while self.run_menu(terminal_guard.keyboard_enhanced)? {
-            let wants_to_leave = self.play_game(terminal_guard.keyboard_enhanced)?;
+        while self.run_menu(keyboard_enhanced)? {
+            let wants_to_leave = self.play_game(keyboard_enhanced)?;
             if wants_to_leave {
                 break;
             }
@@ -126,7 +179,7 @@ impl Game {
     /// Waits for the key the Controls page asked for and gives it to the menu. Shift and Ctrl
     /// alone count on terminals with keyboard enhancement, as they do during play.
     fn capture_key(&mut self, keyboard_enhanced: bool) -> Result<MenuResult> {
-        let _reporting = ModifierKeyReporting::start(keyboard_enhanced)?;
+        let _reporting = self.report_modifier_keys(keyboard_enhanced)?;
         loop {
             if let Some(capture) = self.input.poll_key_capture() {
                 return Ok(self.menu.capture_key(capture));
@@ -208,8 +261,8 @@ impl Game {
         let best = self.scores.table(mode).first().cloned();
         // Shift and Ctrl are play keys (Guideline 4.1), but only enhanced terminals report
         // them alone, and only during play, so name entry still gets shifted letters.
-        let modifier_keys = ModifierKeyReporting::start(key_release_events)?;
-        self.input.set_modifier_keys(modifier_keys.active);
+        let modifier_keys = self.report_modifier_keys(key_release_events)?;
+        self.input.set_modifier_keys(key_release_events);
 
         self.start_music();
 
@@ -318,6 +371,12 @@ impl Game {
             self.renderer.render_game_over(state, view)?;
             std::thread::sleep(FRAME_DURATION);
         }
+    }
+
+    /// Has an enhanced terminal report Shift and Ctrl alone until the result is dropped. A
+    /// window reports them anyway, so it gets no escape codes.
+    fn report_modifier_keys(&self, keyboard_enhanced: bool) -> Result<ModifierKeyReporting> {
+        ModifierKeyReporting::start(keyboard_enhanced && !self.windowed)
     }
 
     /// Plays a sample effect when the effects are turned on or their volume changes, so the
