@@ -217,6 +217,56 @@ mod tests {
         assert!((870..=890).contains(&crossings), "{crossings}");
     }
 
+    /// The fade level of each sample, from 0 to 1, with the square wave's sign removed.
+    fn envelope(samples: &[f32]) -> Vec<f32> {
+        samples.iter().map(|s| s.abs() / AMPLITUDE).collect()
+    }
+
+    fn assert_near(actual: f32, expected: f32) {
+        assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
+    }
+
+    #[test]
+    fn test_full_length_notes_fade_for_three_milliseconds_and_hold_between() {
+        // 10 ms is 441 samples, long enough for the full 132 sample fade at each end.
+        let levels = envelope(&render_note(Note(440.0, 10)));
+        assert_eq!(levels.len(), 441);
+        assert_near(levels[0], 0.0);
+        assert_near(levels[66], 0.5);
+        assert!(levels[132..=308].iter().all(|level| *level == 1.0));
+        assert_near(levels[440 - 66], 0.5);
+        assert_near(levels[440], 0.0);
+    }
+
+    #[test]
+    fn test_short_notes_shorten_the_fade_so_its_ends_meet_in_the_middle() {
+        // 5 ms is 220 samples, too short for two 132 sample fades, so each takes half the note.
+        let levels = envelope(&render_note(Note(440.0, 5)));
+        assert_eq!(levels.len(), 220);
+        assert_near(levels[55], 0.5);
+        assert_near(levels[109], 109.0 / 110.0);
+        assert_near(levels[110], 109.0 / 110.0);
+        assert!(levels.iter().all(|level| *level < 1.0));
+    }
+
+    #[test]
+    fn test_very_short_notes_are_a_quiet_triangle_that_starts_and_ends_silent() {
+        // 1 ms is 44 samples, so the fade is 22 and the note never reaches full volume.
+        let levels = envelope(&render_note(Note(440.0, 1)));
+        assert_eq!(levels.len(), 44);
+        for (i, level) in levels.iter().enumerate() {
+            let from_edge = i.min(43 - i);
+            assert_near(*level, from_edge as f32 / 22.0);
+        }
+        assert_near(levels[0], 0.0);
+        assert_near(levels[43], 0.0);
+    }
+
+    #[test]
+    fn test_zero_length_notes_render_no_samples() {
+        assert!(render_note(Note(440.0, 0)).is_empty());
+    }
+
     #[test]
     fn test_rests_are_silent() {
         assert!(render_note(Note(0.0, 30)).iter().all(|s| *s == 0.0));

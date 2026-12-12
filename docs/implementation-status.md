@@ -37,7 +37,7 @@ The code is a 14,252-line, single-player Rust terminal game on `main`, built on 
 | `src/config.rs` | 416 | 13 | JSON config with defaults, validation and saving, including the game mode, Starting Blocks, volumes and controls |
 | `src/controls.rs` | 485 | 10 | Key bindings for each play action, key names for the config file, their checks, and adding, moving and removing keys |
 | `src/audio.rs` | 348 | 11 | Embedded music tracks, Random Play's choice of song, and sound effects via rodio |
-| `src/sound.rs` | 224 | 7 | Sound effects as synthesized notes, rendered to samples |
+| `src/sound.rs` | 274 | 11 | Sound effects as synthesized notes, rendered to samples |
 | `tests/random_play.rs` | 112 | 1 | Seeded random key events in all game, Lock Down, goal and input modes, with 0 to 10 rows of Starting Blocks |
 | `src/visual_effects.rs` | 261 | 5 | Lock Down flash, Hard Drop trail and wall highlight timing and cells |
 | `src/demo.rs` | 522 | 6 | The scoring demonstration: 13 scripted scenes on the real engine, one per point-scoring action |
@@ -45,7 +45,7 @@ The code is a 14,252-line, single-player Rust terminal game on `main`, built on 
 | `src/screen.rs` | 143 | 7 | Playing, Paused and Help screens, the Help pages and the keys that switch them |
 | `build.rs` | 215 | 0 | Writes the Minuet and Ode to Joy as MIDI from note lists, and converts them and the Korobeiniki MIDI to WAV with `timidity` |
 
-- **Tests:** `cargo test` passes all 448 tests: 400 in the library, 43 end-to-end, 1 random play and 4 skilled play. The end-to-end tests take about 8 seconds, run only on Unix, and always turn sound off. They cover 98.84% of lines; see Test coverage below.
+- **Tests:** `cargo test` passes all 452 tests: 404 in the library, 43 end-to-end, 1 random play and 4 skilled play. The end-to-end tests take about 8 seconds, run only on Unix, and always turn sound off. They cover 98.84% of lines; see Test coverage below.
 - **Lint:** `cargo fmt --check` and `cargo clippy --all-targets` are both clean, with 0 warnings.
 - **CI:** `.github/workflows/ci.yml` runs on every push and on pull requests from forks. It checks formatting and clippy on Linux, with warnings as errors, and runs all tests on Linux and macOS. The Linux test job also requires the music to be embedded. Its latest run, for `8441b99`, passed lint and all 448 tests on both.
 - **Dependencies:** `rand` is on stable `0.10.3`. `portable-pty` and `vt100` are for tests only, so the shipped game gains nothing from them.
