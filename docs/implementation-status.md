@@ -14,7 +14,7 @@ What remains:
 
 One risk still needs your decision: the Guideline PDF, which is marked CONFIDENTIAL, and its extracted text are removed from `main`. They remain in the public GitHub repo's history.
 
-This report describes `main` at commit `9e329a1`, which adds tests for how sound effect notes fade, including very short notes. It passes lint and all 452 tests locally and in CI on Linux and macOS. Peter has listened to Korobeiniki, though not yet to the two new tracks, and has confirmed that held keys work in Ghostty, and that the sound effects sound good.
+This report describes `main` at commit `fc01191`, which adds the gpui window behind the `gui` feature and closes the gaps between rows in Minos and box lines. It passes lint and all 458 tests locally and in CI on Linux and macOS, and the gui job's 419 library tests. Peter has listened to Korobeiniki, though not yet to the two new tracks, and has confirmed that held keys work in Ghostty, and that the sound effects sound good.
 
 ## Current state
 
@@ -50,7 +50,7 @@ The code is a 15,126-line, single-player Rust terminal game on `main`, built on 
 
 - **Tests:** `cargo test` passes all 458 tests: 410 in the library, 43 end-to-end, 1 random play and 4 skilled play. The `gui` feature adds 9 library tests, for key, color and row conversion, block filling and box lines. The end-to-end tests take about 8 seconds, run only on Unix, and always turn sound off. They cover 98.84% of lines; see Test coverage below.
 - **Lint:** `cargo fmt --check` and `cargo clippy --all-targets` are both clean, with 0 warnings.
-- **CI:** `.github/workflows/ci.yml` runs on every push and on pull requests from forks. It checks formatting and clippy on Linux, with warnings as errors, and runs all tests on Linux and macOS. The Linux test job also requires the music to be embedded, and a macOS job runs clippy and the library tests with the `gui` feature. Its latest run, for `9e329a1`, passed lint and all 452 tests on both.
+- **CI:** `.github/workflows/ci.yml` runs on every push and on pull requests from forks. It checks formatting and clippy on Linux, with warnings as errors, and runs all tests on Linux and macOS. The Linux test job also requires the music to be embedded, and a macOS job runs clippy and the library tests with the `gui` feature. Its latest run, for `fc01191`, passed lint and all 458 tests on both, and the gui job passed clippy and 419 library tests.
 - **Dependencies:** `rand` is on stable `0.10.3`. `gpui` and `gpui_platform` 0.3.0 are optional, for the `gui` feature only. They need Rust 1.100 or later, and `gpui_platform` uses `font-kit`, without which no text is drawn, and `runtime_shaders`, so building needs no Metal toolchain. `portable-pty` and `vt100` are for tests only, so the shipped game gains nothing from them.
 - **Docs:** the README covers the menu, its three modes, the Options page, the Game Over statistics, the High Score Table, End Rewards and Help, running, controls and configuration, including the sound and mode settings, and `AGENTS.md` matches the code.
 
